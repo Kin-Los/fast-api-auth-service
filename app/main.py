@@ -7,6 +7,7 @@ from fastapi_limiter import FastAPILimiter
 
 from app.core.config import settings
 from app.api.routes.check import router as check_router
+from app.api.routes.auth import router as auth_router
 from app.core.redis_client import get_redis, close_redis
 
 
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(check_router)
+    app.include_router(auth_router)
     return app
 
 
