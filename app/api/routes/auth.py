@@ -15,6 +15,8 @@ from app.schemas.auth import (
     TokenPair,
     RefreshRequest,
     LogoutRequest,
+    PasswordResetRequest,
+    PasswordResetConfirm,
 )
 from app.core.security import (
     hash_password,
@@ -25,9 +27,10 @@ from app.core.security import (
     decode_and_validate,
     is_jti_blacklisted,
     blacklist_jti,
+    create_password_reset_token,
 )
 from app.core.config import settings
-from app.services.mailer import send_verification_email
+from app.services.mailer import send_verification_email, send_password_reset_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -187,3 +190,72 @@ async def logout(body: LogoutRequest):
 
     await blacklist_jti(jti, exp_ts=exp)
     return {"message": "Logged out"}
+
+
+@router.post(
+    "/reset/request",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(RateLimiter(times=5, seconds=60))],
+)
+async def password_reset_request(
+        payload: PasswordResetRequest,
+        session: AsyncSession = Depends(get_session),
+):
+    email_norm = payload.email.lower()
+
+    res = await session.execute(select(User).where(User.email == email_norm))
+    user = res.scalar_one_or_none()
+
+    if user and user.is_active:
+        # генерируем токен и отправляем письмо
+        token = create_password_reset_token(user_id=user.id, email=email_norm)
+        reset_link = f"{settings.API_BASE_URL}/auth/reset/confirm?token={token}"
+        await send_password_reset_email(to=email_norm, reset_link=reset_link)
+
+    return {"message": "If the email exists, a reset link has been sent."}
+
+
+@router.post(
+    "/reset/confirm",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(RateLimiter(times=10, seconds=60))],
+)
+async def password_reset_confirm(
+        body: PasswordResetConfirm,
+        session: AsyncSession = Depends(get_session),
+):
+    # 1) валидируем токен
+    try:
+        data = decode_and_validate(body.token, expected_type="password_reset")
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid or expired token")
+
+    jti = data.get("jti")
+    exp = data.get("exp")
+    user_id = int(data.get("sub", 0))
+    email_in_token = (data.get("email") or "").lower()
+    if not jti or not exp or not user_id or not email_in_token:
+        raise HTTPException(status_code=400, detail="Invalid token payload")
+
+    # 2) не был ли токен уже использован
+    if await is_jti_blacklisted(jti):
+        raise HTTPException(status_code=400, detail="Token already used or revoked")
+
+    # 3) находим пользователя
+    res = await session.execute(select(User).where(User.id == user_id))
+    user = res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.email != email_in_token:
+        raise HTTPException(status_code=400, detail="Token does not match user")
+    if not user.is_active:
+        raise HTTPException(status_code=400, detail="User is inactive")
+
+    # 4) обновляем пароль
+    user.password_hash = hash_password(body.new_password)
+    await session.commit()
+
+    # 5) одноразовость токена сброса — помещаем jti в blacklist до exp
+    await blacklist_jti(jti, exp_ts=exp)
+
+    return {"message": "Password has been reset successfully"}

@@ -36,3 +36,12 @@ async def send_verification_email(to: str, verify_link: str) -> None:
         template_name="verify_email.html",
         context={"verify_link": verify_link},
     )
+
+
+async def send_password_reset_email(to: str, reset_link: str) -> None:
+    await send_email(
+        to=to,
+        subject="Reset your password",
+        template_name="password_reset.html",
+        context={"reset_link": reset_link},
+    )
