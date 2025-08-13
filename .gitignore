@@ -1,0 +1,18 @@
+# python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+.ruff_cache/
+.pytest_cache/
+
+# env
+.env
+
+# poetry
+poetry.lock
+
+# docker
+*.log
+

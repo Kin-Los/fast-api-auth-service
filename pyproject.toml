@@ -1,0 +1,39 @@
+[tool.poetry]
+name = "fastapi-auth"
+version = "0.1.0"
+description = "Auth service (test task): FastAPI, JWT, email verify, Redis blacklist"
+authors = ["Your Name <you@example.com>"]
+readme = "README.md"
+packages = [{ include = "app" }]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+fastapi = "^0.115.0"
+uvicorn = {extras = ["standard"], version = "^0.30.0"}
+sqlalchemy = {version = "^2.0.32"}
+asyncpg = "^0.29.0"
+alembic = "^1.13.2"
+redis = {version = "^5.0.7"}
+passlib = {version = "^1.7.4", extras = ["bcrypt"]}
+PyJWT = "^2.9.0"
+pydantic-settings = "^2.4.0"
+aiosmtplib = "^3.0.1"
+Jinja2 = "^3.1.4"
+fastapi-limiter = "^0.1.6"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.3.2"
+pytest-asyncio = "^0.23.8"
+pytest-cov = "^5.0.0"
+httpx = "^0.27.0"
+ruff = "^0.6.1"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-select = ["I"]  # импорты
+
+[build-system]
+requires = ["poetry-core>=1.9.0"]
+build-backend = "poetry.core.masonry.api"
+
