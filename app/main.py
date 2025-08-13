@@ -8,6 +8,7 @@ from fastapi_limiter import FastAPILimiter
 from app.core.config import settings
 from app.api.routes.check import router as check_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.user import router as user_router
 from app.core.redis_client import get_redis, close_redis
 
 
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(check_router)
     app.include_router(auth_router)
+    app.include_router(user_router)
     return app
 
 
