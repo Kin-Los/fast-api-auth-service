@@ -8,11 +8,23 @@ from fastapi_limiter.depends import RateLimiter
 
 from app.db.session import get_session
 from app.db.models.user import User
-from app.schemas.auth import RegisterRequest, RegisterResponse
+from app.schemas.auth import (
+    RegisterRequest,
+    RegisterResponse,
+    LoginRequest,
+    TokenPair,
+    RefreshRequest,
+    LogoutRequest,
+)
 from app.core.security import (
     hash_password,
+    verify_password,
     create_email_verify_token,
+    create_access_token,
+    create_refresh_token,
     decode_and_validate,
+    is_jti_blacklisted,
+    blacklist_jti,
 )
 from app.core.config import settings
 from app.services.mailer import send_verification_email
@@ -31,7 +43,7 @@ async def register(payload: RegisterRequest, session: AsyncSession = Depends(get
 
     # Уже существует?
     exists = await session.execute(select(User).where(User.email == email_norm))
-    if exists.scalar_one_or_none() is not None:
+    if (existing := exists.scalar_one_or_none()) is not None:
         raise HTTPException(status_code=400, detail="Email already registered")
 
     # Создаём пользователя
@@ -46,6 +58,7 @@ async def register(payload: RegisterRequest, session: AsyncSession = Depends(get
         await session.commit()
     except IntegrityError:
         await session.rollback()
+        # гонка: уникальный индекс на email
         raise HTTPException(status_code=400, detail="Email already registered")
 
     # Генерируем токен для верификации
@@ -77,7 +90,6 @@ async def verify_email(
         raise HTTPException(status_code=404, detail="User not found")
 
     if user.email != email_in_token:
-        # защита от подмены email в токене
         raise HTTPException(status_code=400, detail="Token does not match user")
 
     if not user.is_active:
@@ -89,3 +101,89 @@ async def verify_email(
     user.is_verified = True
     await session.commit()
     return {"message": "Email verified"}
+
+
+@router.post(
+    "/login",
+    response_model=TokenPair,
+    dependencies=[Depends(RateLimiter(times=10, seconds=60))],
+)
+async def login(payload: LoginRequest, session: AsyncSession = Depends(get_session)):
+    email_norm = payload.email.lower()
+
+    res = await session.execute(select(User).where(User.email == email_norm))
+    user = res.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="User is inactive")
+
+    if not user.is_verified:
+        raise HTTPException(status_code=403, detail="Email not verified")
+
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+
+    access = create_access_token(user_id=user.id, email=user.email)
+    refresh = create_refresh_token(user_id=user.id)
+    return TokenPair(access_token=access, refresh_token=refresh)
+
+
+@router.post(
+    "/refresh",
+    response_model=TokenPair,
+    dependencies=[Depends(RateLimiter(times=10, seconds=60))],  # 10/мин/IP
+)
+async def refresh_tokens(body: RefreshRequest, session: AsyncSession = Depends(get_session)):
+    # 1) Декодируем refresh и проверяем тип
+    try:
+        data = decode_and_validate(body.refresh_token, expected_type="refresh")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    jti = data.get("jti")
+    exp = data.get("exp")
+    user_id = int(data.get("sub", 0))
+
+    if not jti or not exp or not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    # 2) Проверяем, не в blacklist ли jti
+    if await is_jti_blacklisted(jti):
+        raise HTTPException(status_code=401, detail="Token revoked")
+
+    # 3) Проверяем пользователя активного и верифицированного
+    res = await session.execute(select(User).where(User.id == user_id))
+    user = res.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=403, detail="User is inactive")
+    if not user.is_verified:
+        raise HTTPException(status_code=403, detail="Email not verified")
+
+    # 4) Ротация: сразу инвалидируем использованный refresh
+    await blacklist_jti(jti, exp_ts=exp)
+
+    # 5) Выдаём новую пару
+    access = create_access_token(user_id=user.id, email=user.email)
+    new_refresh = create_refresh_token(user_id=user.id)
+    return TokenPair(access_token=access, refresh_token=new_refresh)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_200_OK,
+)
+async def logout(body: LogoutRequest):
+    try:
+        data = decode_and_validate(body.refresh_token, expected_type="refresh")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    jti = data.get("jti")
+    exp = data.get("exp")
+    if not jti or not exp:
+        raise HTTPException(status_code=401, detail="Invalid token payload")
+
+    await blacklist_jti(jti, exp_ts=exp)
+    return {"message": "Logged out"}

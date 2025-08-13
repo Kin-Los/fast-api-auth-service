@@ -20,3 +20,22 @@ class RegisterRequest(BaseModel):
 
 class RegisterResponse(BaseModel):
     message: str = "Registration successful. Please verify your email."
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenPair(BaseModel):
+    token_type: str = "bearer"
+    access_token: str
+    refresh_token: str
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+class LogoutRequest(BaseModel):
+    refresh_token: str
