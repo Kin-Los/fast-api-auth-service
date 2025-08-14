@@ -11,8 +11,7 @@ services:
       - postgres
       - redis
       - mailhog
-    command: >
-      sh -c "uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+    command: ["/app/entrypoint.sh"]
 
   postgres:
     image: postgres:16-alpine
